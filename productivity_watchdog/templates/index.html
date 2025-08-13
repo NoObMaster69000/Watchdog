@@ -1,0 +1,240 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8" />
+    <title>Productivity Watchdog</title>
+    <link rel="stylesheet" href="{{ url_for('static', filename='style.css') }}" />
+    <script src="https://cdn.jsdelivr.net/npm/chart.js"></script>
+</head>
+<body>
+    <div class="container">
+        <h1>🎯 Productivity Watchdog</h1>
+
+        <div class="main-content">
+            <!-- To-Do List -->
+            <div class="section todo-section">
+                <h2>📝 To-Do List</h2>
+                <form id="taskForm">
+                    <input type="text" id="taskInput" placeholder="Add a new task..." required />
+                    <button type="submit">Add</button>
+                </form>
+                <ul id="taskList">
+                    {% for task in tasks %}
+                    <li class="{{ 'done' if task.done else '' }}">
+                        <span>{{ task.content }}</span>
+                        <div class="actions">
+                            <button onclick="toggleTask({{ task.id }})">
+                                {{ 'Undo' if task.done else 'Done' }}
+                            </button>
+                            <button onclick="deleteTask({{ task.id }})">Delete</button>
+                        </div>
+                    </li>
+                    {% endfor %}
+                </ul>
+            </div>
+
+            <!-- Pomodoro Timer -->
+            <div class="section pomodoro-section">
+                <h2>🍅 Pomodoro Timer</h2>
+                <div id="pomodoro-timer">
+                    <div id="timer-modes">
+                        <button id="pomodoro-mode" class="timer-mode active">Pomodoro</button>
+                        <button id="short-break-mode" class="timer-mode">Short Break</button>
+                        <button id="long-break-mode" class="timer-mode">Long Break</button>
+                    </div>
+                    <div id="timer-display">25:00</div>
+                    <div id="timer-controls">
+                        <button id="start-btn">Start</button>
+                        <button id="pause-btn" style="display: none;">Pause</button>
+                        <button id="reset-btn">Reset</button>
+                    </div>
+                </div>
+            </div>
+
+            <!-- App Usage Graph -->
+            <div class="section graph-section">
+                <h2>📊 Today's App Usage (Minutes)</h2>
+                <canvas id="usageChart"></canvas>
+            </div>
+        </div>
+    </div>
+
+    <script>
+        // This script block is for the chart.
+        // It's placed here to ensure the canvas element is loaded.
+        const apps = {{ apps | tojson }};
+        const durations = {{ durations | tojson }};
+        const ctx = document.getElementById('usageChart').getContext('2d');
+        const chart = new Chart(ctx, {
+            type: 'bar',
+            data: {
+                labels: apps,
+                datasets: [{
+                    label: 'Time (minutes)',
+                    data: durations,
+                    backgroundColor: 'rgba(52, 152, 219, 0.6)',
+                    borderColor: 'rgba(52, 152, 219, 1)',
+                    borderWidth: 1
+                }]
+            },
+            options: {
+                responsive: true,
+                scales: {
+                    y: {
+                        beginAtZero: true,
+                        title: { display: true, text: 'Minutes' }
+                    }
+                }
+            }
+        });
+
+        // Task Management
+        document.getElementById('taskForm').onsubmit = function(e) {
+            e.preventDefault();
+            const input = document.getElementById('taskInput');
+            fetch('/add_task', {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({ task: input.value })
+            }).then(() => location.reload());
+        };
+
+        function deleteTask(id) {
+            fetch(`/delete_task/${id}`, { method: 'DELETE' }).then(() => location.reload());
+        }
+
+        function toggleTask(id) {
+            fetch(`/toggle_task/${id}`, { method: 'POST' }).then(() => location.reload());
+        }
+
+        // Pomodoro Timer Logic
+        const pomodoroModeBtn = document.getElementById('pomodoro-mode');
+        const shortBreakModeBtn = document.getElementById('short-break-mode');
+        const longBreakModeBtn = document.getElementById('long-break-mode');
+        const startBtn = document.getElementById('start-btn');
+        const pauseBtn = document.getElementById('pause-btn');
+        const resetBtn = document.getElementById('reset-btn');
+        const timerDisplay = document.getElementById('timer-display');
+
+        const modes = {
+            pomodoro: 25 * 60,
+            shortBreak: 5 * 60,
+            longBreak: 15 * 60,
+        };
+
+        let currentMode = 'pomodoro';
+        let timeRemaining = modes[currentMode];
+        let timerInterval = null;
+        let pomodorosCompleted = 0;
+
+        function updateDisplay() {
+            const minutes = Math.floor(timeRemaining / 60).toString().padStart(2, '0');
+            const seconds = (timeRemaining % 60).toString().padStart(2, '0');
+            timerDisplay.textContent = `${minutes}:${seconds}`;
+            document.title = `${minutes}:${seconds} - ${currentMode.charAt(0).toUpperCase() + currentMode.slice(1)}`;
+        }
+
+        function switchMode(mode) {
+            currentMode = mode;
+            timeRemaining = modes[mode];
+            document.querySelectorAll('.timer-mode').forEach(btn => btn.classList.remove('active'));
+            document.getElementById(`${mode}-mode`).classList.add('active');
+            updateDisplay();
+            pauseTimer(); // Also resets button states
+        }
+
+        function startTimer() {
+            if (timerInterval) return; // Already running
+
+            startBtn.style.display = 'none';
+            pauseBtn.style.display = 'inline-block';
+
+            timerInterval = setInterval(() => {
+                timeRemaining--;
+                updateDisplay();
+                if (timeRemaining <= 0) {
+                    handleTimerEnd();
+                }
+            }, 1000);
+        }
+
+        function pauseTimer() {
+            clearInterval(timerInterval);
+            timerInterval = null;
+            startBtn.style.display = 'inline-block';
+            pauseBtn.style.display = 'none';
+        }
+
+        function resetTimer() {
+            pauseTimer();
+            timeRemaining = modes[currentMode];
+            updateDisplay();
+        }
+
+        function handleTimerEnd() {
+            pauseTimer();
+            playNotificationSound();
+            showNotification();
+
+            if (currentMode === 'pomodoro') {
+                pomodorosCompleted++;
+                if (pomodorosCompleted % 4 === 0) {
+                    switchMode('longBreak');
+                } else {
+                    switchMode('shortBreak');
+                }
+            } else {
+                switchMode('pomodoro');
+            }
+            // Automatically start the next timer after a short delay
+            setTimeout(startTimer, 2000);
+        }
+
+        // Notifications and Sound
+        function playNotificationSound() {
+            try {
+                const audioContext = new (window.AudioContext || window.webkitAudioContext)();
+                const oscillator = audioContext.createOscillator();
+                const gainNode = audioContext.createGain();
+                oscillator.connect(gainNode);
+                gainNode.connect(audioContext.destination);
+                oscillator.type = 'sine';
+                oscillator.frequency.setValueAtTime(880, audioContext.currentTime); // A4 note
+                gainNode.gain.setValueAtTime(0.5, audioContext.currentTime);
+                gainNode.gain.exponentialRampToValueAtTime(0.0001, audioContext.currentTime + 1);
+                oscillator.start(audioContext.currentTime);
+                oscillator.stop(audioContext.currentTime + 1);
+            } catch (e) {
+                console.error("Could not play sound:", e);
+            }
+        }
+
+        function showNotification() {
+            if ('Notification' in window && Notification.permission === 'granted') {
+                const body = currentMode === 'pomodoro' ? 'Time for a break!' : 'Time to focus!';
+                new Notification('Pomodoro Timer', {
+                    body: body,
+                    icon: 'https://cdn-icons-png.flaticon.com/512/2913/2913008.png' // A simple tomato icon
+                });
+            }
+        }
+
+        // Event Listeners
+        startBtn.addEventListener('click', startTimer);
+        pauseBtn.addEventListener('click', pauseTimer);
+        resetBtn.addEventListener('click', resetTimer);
+
+        pomodoroModeBtn.addEventListener('click', () => switchMode('pomodoro'));
+        shortBreakModeBtn.addEventListener('click', () => switchMode('shortBreak'));
+        longBreakModeBtn.addEventListener('click', () => switchMode('longBreak'));
+
+        // Request notification permission on load
+        window.addEventListener('load', () => {
+            updateDisplay(); // Set initial display
+            if ('Notification' in window && Notification.permission !== 'denied') {
+                Notification.requestPermission();
+            }
+        });
+    </script>
+</body>
+</html>

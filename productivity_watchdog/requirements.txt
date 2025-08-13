@@ -1,0 +1,6 @@
+Flask
+psutil
+pywin32; sys_platform == 'win32'
+python-xlib; sys_platform == 'linux'
+pyobjc-framework-ApplicationServices; sys_platform == 'darwin'
+pandas
